@@ -53,3 +53,11 @@ export function itemCost(i,raw){
  return Math.round(multiplier*p.amount*100)/100
 }
 export function costSummary(items,prices){let total=0,open=0,unknown=0,unknownOpen=0;for(const i of items){const cost=itemCost(i,prices[itemKey(i)]);if(cost===null){unknown++;if(!i.done)unknownOpen++;continue}const cents=Math.round(cost*100);total+=cents;if(!i.done)open+=cents}return {total:total/100,open:open/100,unknown,unknownOpen}}
+
+// Budget: geplante Gesamtkosten und bereits abgehakte geschätzte Ausgaben trennen.
+export function budgetSummary(items,prices,limit){
+ const c=costSummary(items,prices), cents=n=>Math.round(n*100);
+ const spent=(cents(c.total)-cents(c.open))/100;
+ const b=validPrice(limit)?Number(limit):null;
+ return {...c,limit:b,spent, cashRemaining:b===null?null:(cents(b)-cents(spent))/100,projectedRemaining:b===null?null:(cents(b)-cents(c.total))/100};
+}

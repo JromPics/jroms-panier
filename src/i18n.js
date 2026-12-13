@@ -31,3 +31,13 @@ Object.assign(strings,{
  wholePacksShort:['paquets entiers','ganze Packungen','whole packs'],
  removePrice:['Effacer le prix','Preis entfernen','Remove price']
 })
+
+Object.assign(strings,{
+ editPrice:['Modifier le prix','Preis ändern','Edit price'],
+ editBudget:['Modifier','Ändern','Edit'],
+ budgetAfterShopping:['Reste après les courses (estim.)','Übrig nach Einkauf (geschätzt)','Left after shopping (est.)'],
+ spentEstimate:['Achetés (estim.)','Gekauft (geschätzt)','Bought (est.)'],
+ remainingAfterPurchased:['Reste après les achats effectués','Übrig nach erledigten Käufen','Left after completed purchases'],
+ partialEstimate:['Estimation partielle','Schätzung unvollständig','Partial estimate'],
+ tapPriceHint:['Modifiez le prix directement sur chaque article.','Preise direkt am jeweiligen Artikel ändern.','Edit prices directly on each item.']
+})

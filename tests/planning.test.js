@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { defaultState, restore, itemKey } from '../src/model.js'
 import { catalog } from '../src/catalog.js'
-import { cleanRecipe, planNeeds, transferPlan, recipeSearch, costSummary, itemCost, cleanPrice, monday, addDays, validDate, validPrice } from '../src/planning.js'
+import { cleanRecipe, planNeeds, transferPlan, recipeSearch, costSummary, budgetSummary, itemCost, cleanPrice, monday, addDays, validDate, validPrice } from '../src/planning.js'
 import { recipes } from '../src/recipes.js'
 const ids=new Set(catalog.map(p=>p.id));const own=cleanRecipe({id:'own-test',fr:'Riz',de:'Reisgericht',en:'Rice dish',type:'vegan',ingredients:[{id:'rice',qty:200,unit:'g'}]},ids)
 const entry=(id='a',persons=2)=>({id,recipeId:own.id,date:'2026-12-14',meal:'dinner',persons,sent:false})
@@ -22,3 +22,7 @@ test('Reference amount and kg conversions',()=>{assert.equal(itemCost({qty:250,u
 test('Whole packages are optional and round up',()=>{assert.equal(itemCost({qty:250,unit:'g'},{qty:500,unit:'g',amount:4,whole:true}),4);assert.equal(itemCost({qty:1.2,unit:'kg'},{qty:500,unit:'g',amount:4,whole:true}),12)})
 test('Legacy prices preserve their meaning; new reference survives reload',()=>{assert.equal(itemCost({qty:250,unit:'g'},{unit:'g',amount:.4}),100);const s={...defaultState(),prices:{'rice:g':{unit:'g',qty:500,amount:2.49,whole:true}}};assert.deepEqual(restore(s).prices['rice:g'],s.prices['rice:g'])})
 test('Invalid reference prices do not enter totals',()=>{assert.equal(cleanPrice({unit:'g',amount:2,qty:0}),null);assert.equal(itemCost({qty:250,unit:'g'},{unit:'piece',amount:2,qty:1}),null);assert.equal(itemCost({qty:250,unit:'g'},{unit:'g',amount:'',qty:250}),null)})
+
+test('Budget reserves planned costs; checking off moves them to estimated spending',()=>{const items=[{id:'rice',qty:200,unit:'g',done:false}];const prices={'rice:g':{unit:'g',qty:200,amount:1.35}};let b=budgetSummary(items,prices,50);assert.equal(b.projectedRemaining,48.65);assert.equal(b.cashRemaining,50);assert.equal(b.spent,0);b=budgetSummary([{...items[0],done:true}],prices,50);assert.equal(b.projectedRemaining,48.65);assert.equal(b.cashRemaining,48.65);assert.equal(b.spent,1.35);assert.equal(b.open,0)})
+test('Budget changes with edited price and handles negative balance',()=>{const items=[{id:'rice',qty:500,unit:'g',done:false}];assert.equal(budgetSummary(items,{'rice:g':{unit:'g',qty:500,amount:6}},5).projectedRemaining,-1);assert.equal(budgetSummary(items,{},5).unknown,1)})
+test('Unset budget remains null and cents are stable',()=>{const items=[{id:'rice',qty:1,unit:'pack',done:true},{id:'rice',qty:200,unit:'g',done:false}];const prices={'rice:pack':{unit:'pack',amount:.1},'rice:g':{unit:'g',qty:200,amount:.2}};const b=budgetSummary(items,prices,1);assert.equal(b.spent,.1);assert.equal(b.projectedRemaining,.7);assert.equal(b.cashRemaining,.9);assert.equal(budgetSummary(items,prices,null).projectedRemaining,null)})

@@ -1,9 +1,9 @@
 <script setup>
-import { computed, ref, watch, onMounted } from 'vue'
+import { computed, ref, watch, onMounted, nextTick } from 'vue'
 import { catalog, categories, languageIndex } from './catalog.js'
 import { defaultState, restore, addItem, searchProducts, languagePairs, setLanguagePair, itemKey, toggleItem, changeUnit, roundQty, units, mergeIngredient, dimension } from './model.js'
 import { recipes, scaledIngredients, addRecipe, portionCount } from './recipes.js'
-import { cleanRecipe, localDate, addDays, monday, validDate, planNeeds, transferPlan, recipeSearch, validQty, validPrice, costSummary, cleanPrice, itemCost } from './planning.js'
+import { cleanRecipe, localDate, addDays, monday, validDate, planNeeds, transferPlan, recipeSearch, validQty, validPrice, costSummary, budgetSummary, cleanPrice, itemCost } from './planning.js'
 import { t as translate } from './i18n.js'
 import { shoppingView, setVisibleDone, removeVisibleDone } from './shopping.js'
 const KEY='mon-panier-v1'
@@ -46,8 +46,9 @@ const weekPlan=computed(()=>state.value.plan.filter(x=>days.value.includes(x.dat
 const needs=computed(()=>planNeeds(weekPlan.value,allRecipes.value,state.value.pantry,usePantry.value))
 const recipeById=computed(()=>Object.fromEntries(allRecipes.value.map(r=>[r.id,r])))
 const dateLabel=d=>new Intl.DateTimeFormat(state.value.primary,{weekday:'short',day:'numeric',month:'short'}).format(new Date(d+'T12:00:00'))
-const pantryDraft=ref({id:'',qty:1,unit:'piece'}), priceDraft=ref(null)
+const pantryDraft=ref({id:'',qty:1,unit:'piece'}), priceDraft=ref(null), priceDialog=ref(null)
 const costs=computed(()=>costSummary(state.value.items,state.value.prices))
+const budget=computed(()=>budgetSummary(state.value.items,state.value.prices,state.value.budget))
 const money=n=>new Intl.NumberFormat(state.value.primary,{style:'currency',currency:'EUR'}).format(n)
 function planRecipe(){if(!selectedRecipe.value||!validDate(planDraft.value.date))return;state.value.plan.push({id:uid('plan'),recipeId:selectedRecipe.value.id,date:planDraft.value.date,meal:planDraft.value.meal,persons:persons.value,sent:false});week.value=monday(planDraft.value.date);selectedRecipe.value=null;recipeMode.value='plan';message.value=t('planned');undo.value=null}
 function sendWeek(){if(!needs.value.entries.length||!confirm(t('transferConfirm')))return;state.value=transferPlan(state.value,weekPlan.value,allRecipes.value,usePantry.value);undo.value=null;resetList();tab.value='list';message.value=t('recipeAdded')}
@@ -57,18 +58,19 @@ function removeStock(key){state.value.pantry=state.value.pantry.filter(x=>itemKe
 const priceItem=computed(()=>priceDraft.value?state.value.items.find(i=>itemKey(i)===priceDraft.value.key):null)
 const priceUnits=computed(()=>priceItem.value?units.filter(u=>dimension(u)===dimension(priceItem.value.unit)):[])
 const draftCost=computed(()=>priceItem.value&&priceDraft.value?itemCost(priceItem.value,priceDraft.value):null)
-function selectPrice(i){
+async function selectPrice(i){
  const saved=cleanPrice(state.value.prices[itemKey(i)])
  priceDraft.value={key:itemKey(i),...(saved||{unit:i.unit,qty:i.qty,amount:'',whole:false})}
+ await nextTick(); if(priceDialog.value&&!priceDialog.value.open)priceDialog.value.showModal()
 }
+function closePrice(){if(priceDialog.value?.open)priceDialog.value.close();priceDraft.value=null}
 function priceBasis(kind){
  const i=priceItem.value,p=priceDraft.value;if(!i||!p)return
  if(kind==='needed'){p.qty=i.qty;p.unit=i.unit;p.whole=false}
  else {p.qty=1;p.unit=dimension(i.unit)==='g'?'kg':dimension(i.unit)==='ml'?'l':i.unit;p.whole=false}
 }
-function savePrice(){const p=priceDraft.value,i=priceItem.value,clean=cleanPrice(p);if(!p||!i||!clean||dimension(clean.unit)!==dimension(i.unit))return;state.value.prices[p.key]=clean;priceDraft.value=null}
-function clearPrice(){if(priceDraft.value)delete state.value.prices[priceDraft.value.key];priceDraft.value=null}
-function priceLabel(i){const p=cleanPrice(state.value.prices[itemKey(i)]);return p?`${money(p.amount)} / ${fmt(p.qty)} ${t(p.unit)}${p.whole?' · '+t('wholePacksShort'):''}`:t('setPrice')}
+function savePrice(){const p=priceDraft.value,i=priceItem.value,clean=cleanPrice(p);if(!p||!i||!clean||dimension(clean.unit)!==dimension(i.unit))return;state.value.prices[p.key]=clean;closePrice()}
+function clearPrice(){if(priceDraft.value)delete state.value.prices[priceDraft.value.key];closePrice()}
 function newRecipe(r=null){recipeDraft.value=r?JSON.parse(JSON.stringify(r)):{id:uid('own'),fr:'',de:'',en:'',type:'vegetarian',minutes:30,ingredients:[{id:'',qty:100,unit:'g'}],steps:{fr:'',de:'',en:''}};selectedRecipe.value=null;recipeMode.value='edit'}
 function saveOwn(){const r=cleanRecipe(recipeDraft.value,new Set(products.value.map(p=>p.id)));if(!r){message.value=t('invalidRecipe');return}const index=state.value.ownRecipes.findIndex(x=>x.id===r.id);if(index>=0)state.value.ownRecipes.splice(index,1,r);else state.value.ownRecipes.push(r);recipeDraft.value=null;recipeMode.value='browse';recipeType.value='own';recipeQuery.value='';favoriteOnly.value=false;message.value=''}
 function deleteOwn(r){if(state.value.plan.some(x=>x.recipeId===r.id)){message.value=t('recipeInPlan');return}if(!confirm(t('deleteRecipeConfirm')))return;state.value.ownRecipes=state.value.ownRecipes.filter(x=>x.id!==r.id);state.value.favorites=state.value.favorites.filter(x=>x!==r.id);selectedRecipe.value=null;recipeMode.value='browse'}
@@ -108,28 +110,15 @@ onMounted(()=>{window.addEventListener('beforeinstallprompt',e=>{e.preventDefaul
  <main>
  <template v-if="tab==='list'">
   <div class="heading"><div><div class="eyebrow muted">{{pending}} {{t('open')}}</div><h1>{{t('list')}}</h1></div><div class="count">{{completed}}<small> / {{state.items.length}}</small></div></div>
-  <div class="filters"><button :class="{selected:listTools==='pantry'}" @click="listTools=listTools==='pantry'?'none':'pantry'">{{t('pantry')}} · {{state.pantry.length}}</button><button :class="{selected:listTools==='budget'}" @click="listTools=listTools==='budget'?'none':'budget'">{{t('budget')}} · {{money(costs.open)}}</button></div>
+  <div class="filters"><button :class="{selected:listTools==='pantry'}" @click="listTools=listTools==='pantry'?'none':'pantry'">{{t('pantry')}} · {{state.pantry.length}}</button></div>
   <section v-if="listTools==='pantry'" class="panel planner"><h2>{{t('pantry')}}</h2><p class="muted">{{t('stockHint')}}</p><form class="planner-form" @submit.prevent="addStock"><label>{{t('products')}}<select v-model="pantryDraft.id" required><option value="" disabled>—</option><option v-for="p in products" :key="p.id" :value="p.id">{{label(p,state.primary)}} · {{label(p,state.secondary)}}</option></select></label><div class="planner-fields"><label>{{t('quantity')}}<input type="number" min="0.001" max="1000000" step="any" v-model.number="pantryDraft.qty" required/></label><label>{{t('unit')}}<select v-model="pantryDraft.unit"><option v-for="u in units" :key="u" :value="u">{{t(u)}}</option></select></label></div><button class="primary wide">{{t('add')}}</button></form><div class="planner-row" v-for="i in state.pantry" :key="itemKey(i)"><span>{{label(byId[i.id],state.primary)}} · {{fmt(i.qty)}} {{t(i.unit)}}</span><button class="ghost" @click="removeStock(itemKey(i))">{{t('remove')}}</button></div></section>
-  <section v-if="listTools==='budget'" class="panel planner">
-    <h2>{{t('budget')}}</h2>
-    <label>{{t('budgetLimit')}} (€)<input type="number" min="0" max="1000000" step="0.01" :value="state.budget??''" @change="state.budget=validPrice($event.target.value)?Number($event.target.value):null"/></label>
-    <div class="planner-fields"><div><small>{{t('estimatedTotal')}}</small><h2>{{money(costs.total)}}</h2></div><div><small>{{t('open')}}</small><h2>{{money(costs.open)}}</h2></div></div>
-    <p v-if="state.budget!==null">{{t('remainingBudget')}}: {{money(state.budget-costs.total)}}</p>
-    <p v-if="costs.unknown" class="muted">{{costs.unknown}} {{t('missingPrices')}}</p><p class="muted">{{t('priceHint')}}</p>
-    <div v-for="i in state.items" :key="itemKey(i)" class="planner-row">
-      <div><span>{{label(byId[i.id],state.primary)}} · {{fmt(i.qty)}} {{t(i.unit)}}</span><small v-if="itemCost(i,state.prices[itemKey(i)])!==null">{{t('estimatedItem')}}: {{money(itemCost(i,state.prices[itemKey(i)]))}}</small></div>
-      <button class="ghost" @click="selectPrice(i)">{{priceLabel(i)}}</button>
-    </div>
-    <form v-if="priceDraft && priceItem" @submit.prevent="savePrice" class="planner-form planner-ingredient">
-      <h3>{{label(byId[priceItem.id],state.primary)}}</h3>
-      <div class="filters"><button type="button" @click="priceBasis('needed')">{{t('neededPrice')}}</button><button type="button" @click="priceBasis('standard')">{{t('standardPrice')}}</button></div>
-      <label>{{t('setPrice')}} (€)<input v-model="priceDraft.amount" type="number" min="0" max="1000000" step="0.01" required/></label>
-      <div class="planner-fields"><label>{{t('priceBasisQty')}}<input v-model="priceDraft.qty" type="number" min="0.001" max="1000000" step="any" required/></label><label>{{t('unit')}}<select v-model="priceDraft.unit"><option v-for="u in priceUnits" :key="u" :value="u">{{t(u)}}</option></select></label></div>
-      <label class="toggle"><span>{{t('wholePacks')}}</span><input type="checkbox" v-model="priceDraft.whole"/></label>
-      <p v-if="draftCost!==null"><strong>{{t('estimatedItem')}}: {{money(draftCost)}}</strong></p>
-      <div class="filters"><button type="button" @click="priceDraft=null">{{t('cancel')}}</button><button v-if="state.prices[priceDraft.key]" type="button" @click="clearPrice">{{t('removePrice')}}</button></div>
-      <button class="primary wide">{{t('save')}}</button>
-    </form>
+  <section class="panel budget-card" :aria-label="t('budget')">
+    <div class="budget-head"><div><small>{{t('budgetAfterShopping')}}</small><strong :class="{'over-budget':budget.projectedRemaining!==null&&budget.projectedRemaining<0}">{{budget.projectedRemaining===null?'—':money(budget.projectedRemaining)}}</strong></div><button class="ghost" :aria-expanded="listTools==='budget'" @click="listTools=listTools==='budget'?'none':'budget'">{{t('editBudget')}} ✎</button></div>
+    <div v-if="budget.limit!==null&&budget.limit>0" class="budget-track" role="img" :aria-label="t('estimatedTotal')+': '+money(costs.total)"><i :style="{width:Math.min(100,budget.spent/budget.limit*100)+'%'}"/><b :style="{width:Math.min(100-Math.min(100,budget.spent/budget.limit*100),costs.open/budget.limit*100)+'%'}"/></div>
+    <div class="budget-metrics"><div><small>{{t('budgetLimit')}}</small><strong>{{budget.limit===null?'—':money(budget.limit)}}</strong></div><div><small>{{t('spentEstimate')}}</small><strong>{{money(budget.spent)}}</strong></div><div><small>{{t('open')}}</small><strong>{{money(costs.open)}}</strong></div></div>
+    <p v-if="budget.cashRemaining!==null" class="budget-cash">{{t('remainingAfterPurchased')}}: <strong>{{money(budget.cashRemaining)}}</strong></p>
+    <p v-if="costs.unknown" class="budget-note">{{costs.unknown}} {{t('missingPrices')}} · {{t('partialEstimate')}}</p>
+    <div v-if="listTools==='budget'" class="budget-edit"><label>{{t('budgetLimit')}} (€)<input type="number" inputmode="decimal" min="0" max="1000000" step="0.01" :value="state.budget??''" @change="state.budget=validPrice($event.target.value)?Number($event.target.value):null"/></label><p class="muted">{{t('tapPriceHint')}}</p><button class="primary wide" @click="listTools='none'">{{t('done')}}</button></div>
   </section>
   <div class="progress" role="progressbar" :aria-valuenow="completed" :aria-valuemax="state.items.length||1" aria-valuemin="0"><i :style="{width:(state.items.length?completed/state.items.length*100:0)+'%'}"/></div>
   <div class="search"><span aria-hidden="true">⌕</span><input v-model="query" :placeholder="t('search')" :aria-label="t('search')" @keydown.enter.prevent="matches.length?add(matches[0].id):openCustom()"/><button v-if="query" @click="query=''" :aria-label="t('clearSearch')">×</button><button v-else @click="openCustom" :aria-label="t('addCustom')">＋</button></div>
@@ -151,6 +140,7 @@ onMounted(()=>{window.addEventListener('beforeinstallprompt',e=>{e.preventDefaul
    <article v-for="i in g.items" :key="itemKey(i)" class="item" :class="{checked:i.done}">
     <div class="itemtop"><input type="checkbox" :checked="i.done" @change="toggle(i)" :aria-label="label(byId[i.id],state.primary)"/><button class="product productbutton" @click="toggle(i)" :aria-pressed="i.done"><strong :lang="state.primary">{{label(byId[i.id],state.primary)}}</strong><small :lang="state.secondary">{{label(byId[i.id],state.secondary)}}</small></button><button class="icon trash" @click="remove(itemKey(i))" :aria-label="t('remove')+' '+label(byId[i.id],state.primary)"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg></button></div>
     <div class="quantity"><button @click="changeQty(i,-1)" :aria-label="t('quantity')+' −'">−</button><input class="qty-input" type="number" min="0.000001" step="any" inputmode="decimal" :value="i.qty" @change="setQty(i,$event)" :aria-label="t('editQuantity')"/><button @click="changeQty(i,1)" :aria-label="t('quantity')+' +'">+</button><select :value="i.unit" @change="unitChange(i,$event)" :aria-label="t('unit')"><option v-for="u in units" :key="u" :value="u">{{t(u)}}</option></select></div>
+    <button class="item-price" @click="selectPrice(i)" :aria-label="t('editPrice')+' '+label(byId[i.id],state.primary)"><span><small>{{t('estimatedItem')}}</small><strong>{{itemCost(i,state.prices[itemKey(i)])===null?t('setPrice'):money(itemCost(i,state.prices[itemKey(i)]))}}</strong></span><span class="price-edit-label">✎ {{t('editPrice')}}</span></button>
    </article>
   </section>
   <div v-if="!groups.length" class="empty">{{!listQuery&&category!=='all'&&filter==='open'?'✓':'🧺'}}<p>{{t(listQuery?'empty':category!=='all'&&filter==='open'?'departmentDone':category==='all'?(filter==='done'?'emptyDone':filter==='open'&&state.items.length?'emptyOpen':'empty'):'empty')}}</p><button v-if="category!=='all'||listQuery" class="ghost" @click="category='all';listQuery=''">{{t('showAll')}}</button></div><button v-if="visibleDone&&filter!=='open'" class="ghost wide" @click="clearDone">{{t(filteredList?'clearVisibleDone':'clearDone')}} ({{visibleDone}})</button>
@@ -183,8 +173,21 @@ onMounted(()=>{window.addEventListener('beforeinstallprompt',e=>{e.preventDefaul
    <section class="panel preparation"><h2>{{t('directions')}}</h2><p :lang="state.primary">{{selectedRecipe.steps[state.primary]}}</p><p class="muted" :lang="state.secondary">{{selectedRecipe.steps[state.secondary]}}</p><small>{{t('recipeNote')}}</small></section>
   </template>
  </template>
- <template v-else><button class="ghost" @click="toggleSettings">← {{t('back')}}</button><h1>{{t('settings')}}</h1><div class="panel"><h2>{{t('pair')}}</h2><div class="pair" role="group" :aria-label="t('pair')"><button v-for="p in pairs" :key="p.value" type="button" :class="{selected:pair===p.value}" :aria-pressed="pair===p.value" @click="selectPair(p.value)">{{p.label}}</button></div><p class="muted">{{flags[state.primary]}} {{t('primary')}} · {{flags[state.secondary]}} {{t('secondary')}}</p><label>{{t('theme')}}<select v-model="state.theme"><option v-for="v in ['light','dark']" :key="v" :value="v">{{t(v)}}</option></select></label></div><div class="panel"><p>{{t('storage')}}</p><button class="ghost wide" @click="exportData">{{t('export')}}</button><button class="ghost wide" @click="importInput.click()">{{t('import')}}</button><input ref="importInput" type="file" accept="application/json,.json" hidden @change="importData"/><button class="primary wide" @click="install">{{t('install')}}</button><small>Mon Panier 0.7 · {{products.length}} {{t('products')}}</small></div><div class="notice" role="status">{{message}}</div></template>
+ <template v-else><button class="ghost" @click="toggleSettings">← {{t('back')}}</button><h1>{{t('settings')}}</h1><div class="panel"><h2>{{t('pair')}}</h2><div class="pair" role="group" :aria-label="t('pair')"><button v-for="p in pairs" :key="p.value" type="button" :class="{selected:pair===p.value}" :aria-pressed="pair===p.value" @click="selectPair(p.value)">{{p.label}}</button></div><p class="muted">{{flags[state.primary]}} {{t('primary')}} · {{flags[state.secondary]}} {{t('secondary')}}</p><label>{{t('theme')}}<select v-model="state.theme"><option v-for="v in ['light','dark']" :key="v" :value="v">{{t(v)}}</option></select></label></div><div class="panel"><p>{{t('storage')}}</p><button class="ghost wide" @click="exportData">{{t('export')}}</button><button class="ghost wide" @click="importInput.click()">{{t('import')}}</button><input ref="importInput" type="file" accept="application/json,.json" hidden @change="importData"/><button class="primary wide" @click="install">{{t('install')}}</button><small>Mon Panier 0.7.2 · {{products.length}} {{t('products')}}</small></div><div class="notice" role="status">{{message}}</div></template>
  <p v-if="storageError" class="notice">{{t('storageError')}}</p>
- </main><nav class="nav" aria-label="Navigation"><button v-for="v in [['list','🧺'],['recipes','🍴']]" :key="v[0]" :class="{active:tab===v[0]}" :aria-current="tab===v[0]?'page':undefined" @click="showTab(v[0])"><span aria-hidden="true"><svg v-if="v[0]==='list'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="m8 10 1.5 1.5L12 9m2 2h2m-8 5h8"/></svg><svg v-else-if="v[0]==='recipes'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 3v6a3 3 0 0 0 6 0V3M7 3v18M17 3c-3 3-3 8 0 9h3M20 3v18"/></svg></span>{{t(v[0])}}</button></nav>
+ </main>
+ <dialog ref="priceDialog" class="price-dialog" aria-labelledby="price-title" @close="priceDraft=null" @click.self="closePrice">
+    <form v-if="priceDraft && priceItem" @submit.prevent="savePrice" class="planner-form price-form">
+      <div class="price-heading"><div><h2 id="price-title">{{t('editPrice')}}</h2><p>{{label(byId[priceItem.id],state.primary)}} · {{fmt(priceItem.qty)}} {{t(priceItem.unit)}}</p></div><button type="button" class="ghost close-price" @click="closePrice" :aria-label="t('cancel')">×</button></div>
+      <div class="filters"><button type="button" @click="priceBasis('needed')">{{t('neededPrice')}}</button><button type="button" @click="priceBasis('standard')">{{t('standardPrice')}}</button></div>
+      <label>{{t('setPrice')}} (€)<input v-model="priceDraft.amount" inputmode="decimal" type="number" min="0" max="1000000" step="0.01" required/></label>
+      <div class="planner-fields"><label>{{t('priceBasisQty')}}<input v-model="priceDraft.qty" inputmode="decimal" type="number" min="0.001" max="1000000" step="any" required/></label><label>{{t('unit')}}<select v-model="priceDraft.unit"><option v-for="u in priceUnits" :key="u" :value="u">{{t(u)}}</option></select></label></div>
+      <label class="toggle"><span>{{t('wholePacks')}}</span><input type="checkbox" v-model="priceDraft.whole"/></label>
+      <p v-if="draftCost!==null"><strong>{{t('estimatedItem')}}: {{money(draftCost)}}</strong></p>
+      <div class="filters"><button type="button" @click="closePrice">{{t('cancel')}}</button><button v-if="state.prices[priceDraft.key]" type="button" @click="clearPrice">{{t('removePrice')}}</button></div>
+      <button class="primary wide">{{t('save')}}</button>
+    </form>
+ </dialog>
+ <nav class="nav" aria-label="Navigation"><button v-for="v in [['list','🧺'],['recipes','🍴']]" :key="v[0]" :class="{active:tab===v[0]}" :aria-current="tab===v[0]?'page':undefined" @click="showTab(v[0])"><span aria-hidden="true"><svg v-if="v[0]==='list'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="m8 10 1.5 1.5L12 9m2 2h2m-8 5h8"/></svg><svg v-else-if="v[0]==='recipes'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 3v6a3 3 0 0 0 6 0V3M7 3v18M17 3c-3 3-3 8 0 9h3M20 3v18"/></svg></span>{{t(v[0])}}</button></nav>
 </div>
 </template>
