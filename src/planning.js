@@ -1,0 +1,40 @@
+import {itemKey, factor, dimension, units, roundQty, mergeIngredient, normalize} from './model.js'
+import {recipes, scaledIngredients, portionCount} from './recipes.js'
+// Mengen im Vorrat bleiben nach Einheitendimension getrennt. Keine Schätzung von Stückgewichten.
+export const extras=()=>({pantry:[],plan:[],ownRecipes:[],prices:{},budget:null})
+export const validQty=n=>Number.isFinite(Number(n))&&Number(n)>=.001&&Number(n)<=1000000
+export function validIngredient(i,ids){return i&&ids.has(i.id)&&units.includes(i.unit)&&validQty(i.qty)}
+export function cleanRecipe(r,ids){
+ if(!r||typeof r.id!=='string'||!r.id.startsWith('own-')||!['meat','vegetarian','vegan','dessert'].includes(r.type)||!['fr','de','en'].every(l=>typeof r[l]==='string'&&r[l].trim())||!Array.isArray(r.ingredients)||!r.ingredients.length||!r.ingredients.every(i=>validIngredient(i,ids)))return null
+ const names=Object.fromEntries(['fr','de','en'].map(l=>[l,r[l].trim().slice(0,160)]))
+ const steps=Object.fromEntries(['fr','de','en'].map(l=>[l,typeof r.steps?.[l]==='string'?r.steps[l].slice(0,10000):'']))
+ return {id:r.id,...names,type:r.type,emoji:{meat:'🍲',vegetarian:'🥗',vegan:'🌱',dessert:'🍰'}[r.type],minutes:Math.max(1,Math.min(1440,Math.round(Number(r.minutes)||30))),ingredients:r.ingredients.map(i=>({id:i.id,qty:Number(i.qty),unit:i.unit})),steps}
+}
+export function restoreExtras(raw,ids){
+ const e=extras();if(!raw)return e
+ e.pantry=(Array.isArray(raw.pantry)?raw.pantry:[]).filter(i=>validIngredient(i,ids)).reduce((a,i)=>mergeIngredient(a,{id:i.id,qty:Number(i.qty),unit:i.unit}),[])
+ const seen=new Set();e.ownRecipes=(Array.isArray(raw.ownRecipes)?raw.ownRecipes:[]).map(r=>cleanRecipe(r,ids)).filter(r=>r&&!seen.has(r.id)&&seen.add(r.id))
+ const rid=new Set([...recipes,...e.ownRecipes].map(r=>r.id));const planIds=new Set()
+ e.plan=(Array.isArray(raw.plan)?raw.plan:[]).filter(p=>p&&typeof p.id==='string'&&!planIds.has(p.id)&&rid.has(p.recipeId)&&validDate(p.date)&&['breakfast','lunch','dinner','snack'].includes(p.meal)&&planIds.add(p.id)).map(p=>({id:p.id,recipeId:p.recipeId,date:p.date,meal:p.meal,persons:portionCount(p.persons),sent:!!p.sent}))
+ for(const [k,v] of Object.entries(raw.prices||{})){if(v&&units.includes(v.unit)&&ids.has(k.slice(0,k.lastIndexOf(':')))&&k.endsWith(':'+dimension(v.unit))&&validPrice(v.amount))e.prices[k]={unit:v.unit,amount:Number(v.amount)}}
+ if(validPrice(raw.budget))e.budget=Number(raw.budget);return e
+}
+export const validPrice=n=>n!==null&&n!==undefined&&String(n).trim()!==''&&Number.isFinite(Number(n))&&Number(n)>=0&&Number(n)<=1000000
+export function localDate(d=new Date()){return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`}
+export function validDate(s){if(typeof s!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(s))return false;const d=new Date(s+'T12:00:00');return !isNaN(d)&&localDate(d)===s}
+export function addDays(s,n){const d=new Date(s+'T12:00:00');d.setDate(d.getDate()+n);return localDate(d)}
+export function monday(s=localDate()){const d=new Date(s+'T12:00:00');return addDays(s,-((d.getDay()+6)%7))}
+export function recipeSearch(all,query,type='all',favoriteOnly=false,favorites=[]){const terms=normalize(query).split(/\s+/).filter(Boolean);return all.filter(r=>(type==='all'||type===r.type||type==='own'&&r.id.startsWith('own-'))&&(!favoriteOnly||favorites.includes(r.id))&&terms.every(t=>normalize([r.fr,r.de,r.en].join(' ')).includes(t)))}
+export function planNeeds(entries,all,pantry=[],usePantry=true){
+ const byId=new Map(all.map(r=>[r.id,r]));const eligible=entries.filter(p=>!p.sent&&byId.has(p.recipeId));
+ const demand=eligible.flatMap(p=>scaledIngredients(byId.get(p.recipeId),p.persons)).reduce(mergeIngredient,[])
+ let stock=pantry.map(i=>({...i}));const used=[],missing=[]
+ for(const i of demand){const s=usePantry?stock.find(x=>itemKey(x)===itemKey(i)):null;const take=s?Math.min(i.qty*factor(i.unit),s.qty*factor(s.unit)):0
+  if(take>0){used.push({...i,qty:roundQty(take/factor(i.unit))});s.qty=roundQty(s.qty-take/factor(s.unit))}
+  const rest=roundQty(i.qty-take/factor(i.unit));if(rest>0)missing.push({...i,qty:rest})
+ }
+ return {entries:eligible.map(p=>p.id),demand,used,missing,stock:stock.filter(i=>i.qty>0)}
+}
+// Ein Plan wird nur einmal übernommen. Vorräte gelten danach als verplant, nicht erneut verfügbar.
+export function transferPlan(state,entries,all,usePantry=true){const n=planNeeds(entries,all,state.pantry,usePantry);const ids=new Set(n.entries);return {...state,items:n.missing.reduce(mergeIngredient,state.items),pantry:n.stock,plan:state.plan.map(p=>ids.has(p.id)?{...p,sent:true}:p)}}
+export function costSummary(items,prices){let total=0,open=0,unknown=0,unknownOpen=0;for(const i of items){const p=prices[itemKey(i)];if(!p||!validPrice(p.amount)||dimension(i.unit)!==dimension(p.unit)){unknown++;if(!i.done)unknownOpen++;continue}const cents=Math.round(i.qty*factor(i.unit)/factor(p.unit)*p.amount*100);total+=cents;if(!i.done)open+=cents}return {total:total/100,open:open/100,unknown,unknownOpen}}

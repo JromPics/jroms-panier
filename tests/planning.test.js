@@ -1,0 +1,18 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { defaultState, restore, itemKey } from '../src/model.js'
+import { catalog } from '../src/catalog.js'
+import { cleanRecipe, planNeeds, transferPlan, recipeSearch, costSummary, monday, addDays, validDate, validPrice } from '../src/planning.js'
+import { recipes } from '../src/recipes.js'
+const ids=new Set(catalog.map(p=>p.id));const own=cleanRecipe({id:'own-test',fr:'Riz',de:'Reisgericht',en:'Rice dish',type:'vegan',ingredients:[{id:'rice',qty:200,unit:'g'}]},ids)
+const entry=(id='a',persons=2)=>({id,recipeId:own.id,date:'2026-12-14',meal:'dinner',persons,sent:false})
+test('Week dates and invalid calendar dates',()=>{assert.equal(monday('2026-12-13'),'2026-12-07');assert.equal(addDays('2026-12-31',1),'2027-01-01');assert.equal(validDate('2026-02-31'),false)})
+test('Own recipe requires valid ingredient IDs and three names',()=>{assert.ok(own);assert.equal(cleanRecipe({...own,fr:''},ids),null);assert.equal(cleanRecipe({...own,ingredients:[{id:'not-a-product',qty:1,unit:'g'}]},ids),null)})
+test('Weekly quantities scale and pantry converts kilograms to grams',()=>{const p=planNeeds([entry(),entry('b',4)],[own],[{id:'rice',qty:.25,unit:'kg'}]);assert.equal(p.demand[0].qty,600);assert.equal(p.used[0].qty,250);assert.equal(p.missing[0].qty,350);assert.equal(p.stock.length,0)})
+test('Incompatible pantry units stay unchanged',()=>{const p=planNeeds([entry()],[own],[{id:'rice',qty:1,unit:'pack'}]);assert.equal(p.missing[0].qty,200);assert.equal(p.stock[0].qty,1)})
+test('Pantry deduction optional and preview does not mutate stock',()=>{const stock=[{id:'rice',qty:500,unit:'g'}];const p=planNeeds([entry()],[own],stock);assert.equal(p.missing.length,0);assert.equal(p.stock[0].qty,300);assert.equal(stock[0].qty,500);assert.equal(planNeeds([entry()],[own],stock,false).missing[0].qty,200)})
+test('Transfer marks meals and repeated transfer does not duplicate items',()=>{const s={...defaultState(),items:[],plan:[entry()],pantry:[{id:'rice',qty:50,unit:'g'}]};const first=transferPlan(s,s.plan,[own]);assert.equal(first.items[0].qty,150);assert.ok(first.plan[0].sent);const again=transferPlan(first,first.plan,[own]);assert.deepEqual(again.items,first.items);assert.deepEqual(again.pantry,first.pantry)})
+test('Transfer resets already purchased quantity instead of adding it',()=>{const s={...defaultState(),items:[{id:'rice',qty:700,unit:'g',done:true}],plan:[entry()]};assert.equal(transferPlan(s,s.plan,[own]).items[0].qty,200)})
+test('Estimated costs convert units and exclude unknown prices',()=>{const items=[{id:'rice',qty:500,unit:'g',done:false},{id:'rice',qty:1,unit:'pack',done:true}];const c=costSummary(items,{[itemKey(items[0])]:{unit:'kg',amount:3}});assert.deepEqual(c,{total:1.5,open:1.5,unknown:1,unknownOpen:0});assert.equal(validPrice(' '),false)})
+test('Save and restore own recipes, pantry, plan, prices and budget',()=>{const s={...defaultState(),ownRecipes:[own],plan:[entry()],pantry:[{id:'rice',qty:1,unit:'kg'}],prices:{'rice:g':{unit:'kg',amount:3}},budget:40};const r=restore(JSON.parse(JSON.stringify(s)));assert.equal(r.ownRecipes.length,1);assert.deepEqual(r.plan,s.plan);assert.equal(r.pantry[0].qty,1);assert.equal(r.prices['rice:g'].amount,3);assert.equal(r.budget,40)})
+test('All recipes include own and dessert; own filter is exclusive',()=>{const all=[...recipes,own];assert.equal(recipeSearch(all,'').length,91);assert.equal(recipeSearch(all,'','own').length,1);assert.equal(recipeSearch(all,'','dessert').length,15)})
