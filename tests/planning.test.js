@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { defaultState, restore, itemKey } from '../src/model.js'
 import { catalog } from '../src/catalog.js'
-import { cleanRecipe, planNeeds, transferPlan, recipeSearch, costSummary, budgetSummary, itemCost, cleanPrice, monday, addDays, validDate, validPrice } from '../src/planning.js'
+import { cleanRecipe, planNeeds, transferPlan, recipeSearch, costSummary, budgetSummary, categoryCosts, itemCost, cleanPrice, monday, addDays, validDate, validPrice } from '../src/planning.js'
 import { recipes } from '../src/recipes.js'
 const ids=new Set(catalog.map(p=>p.id));const own=cleanRecipe({id:'own-test',fr:'Riz',de:'Reisgericht',en:'Rice dish',type:'vegan',ingredients:[{id:'rice',qty:200,unit:'g'}]},ids)
 const entry=(id='a',persons=2)=>({id,recipeId:own.id,date:'2026-12-14',meal:'dinner',persons,sent:false})
@@ -26,3 +26,14 @@ test('Invalid reference prices do not enter totals',()=>{assert.equal(cleanPrice
 test('Budget reserves planned costs; checking off moves them to estimated spending',()=>{const items=[{id:'rice',qty:200,unit:'g',done:false}];const prices={'rice:g':{unit:'g',qty:200,amount:1.35}};let b=budgetSummary(items,prices,50);assert.equal(b.projectedRemaining,48.65);assert.equal(b.cashRemaining,50);assert.equal(b.spent,0);b=budgetSummary([{...items[0],done:true}],prices,50);assert.equal(b.projectedRemaining,48.65);assert.equal(b.cashRemaining,48.65);assert.equal(b.spent,1.35);assert.equal(b.open,0)})
 test('Budget changes with edited price and handles negative balance',()=>{const items=[{id:'rice',qty:500,unit:'g',done:false}];assert.equal(budgetSummary(items,{'rice:g':{unit:'g',qty:500,amount:6}},5).projectedRemaining,-1);assert.equal(budgetSummary(items,{},5).unknown,1)})
 test('Unset budget remains null and cents are stable',()=>{const items=[{id:'rice',qty:1,unit:'pack',done:true},{id:'rice',qty:200,unit:'g',done:false}];const prices={'rice:pack':{unit:'pack',amount:.1},'rice:g':{unit:'g',qty:200,amount:.2}};const b=budgetSummary(items,prices,1);assert.equal(b.spent,.1);assert.equal(b.projectedRemaining,.7);assert.equal(b.cashRemaining,.9);assert.equal(budgetSummary(items,prices,null).projectedRemaining,null)})
+
+
+test('Department costs include completed, outstanding and unknown prices without double counting',()=>{
+ const products=[{id:'a',category:'fruit'},{id:'b',category:'fruit'},{id:'c',category:'dairy'},{id:'d',category:'dairy'}];
+ const items=[{id:'a',qty:1,unit:'piece',done:false},{id:'b',qty:1,unit:'piece',done:true},{id:'c',qty:1,unit:'piece',done:false},{id:'d',qty:1,unit:'piece',done:true}];
+ const prices={'a:piece':{unit:'piece',amount:2.5},'b:piece':{unit:'piece',amount:1.75},'c:piece':{unit:'piece',amount:3.2}};
+ const result=categoryCosts(items,prices,products);const fruit=result.find(c=>c.id==='fruit'),dairy=result.find(c=>c.id==='dairy');
+ assert.equal(fruit.total,4.25);assert.equal(fruit.open,2.5);assert.equal(fruit.spent,1.75);assert.equal(dairy.total,3.2);assert.equal(dairy.unknown,1);assert.equal(dairy.unknownOpen,0);
+ const sum=costSummary(items,prices);assert.equal(Math.round(result.reduce((n,c)=>n+c.total,0)*100),Math.round(sum.total*100));
+})
+test('Department costs for empty list and uncategorized products',()=>{assert.deepEqual(categoryCosts([],{},[]),[]);const rows=categoryCosts([{id:'x',qty:1,unit:'piece',done:false}],{},[]);assert.equal(rows[0].id,'other');assert.equal(rows[0].unknown,1)})

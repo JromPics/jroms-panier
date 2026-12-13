@@ -24,3 +24,18 @@ test('Alte Daten bleiben kompatibel, einschließlich Favoriten und Lernarchiv',(
  const restored=restore(JSON.parse(JSON.stringify(s)))
  assert.deepEqual(restored.items,s.items);assert.deepEqual(restored.known,s.known);assert.deepEqual(restored.favorites,s.favorites);assert.equal(restored.theme,'dark')
 })
+
+
+test('Shopping tools start collapsed and direct price actions remain in each item',()=>{
+ assert.ok(app.includes("listTools=ref('none')"));assert.ok(app.includes(`v-if="listTools==='budget'" class="panel budget-card"`));assert.ok(app.includes(`v-if="listTools==='pantry'"`));assert.ok(app.includes('class="item-price compact-price" @click="selectPrice(i)"'));assert.ok(app.includes(`v-if="editingQty===itemKey(i)"`));
+})
+test('Shopping department cost labels exist in all supported languages',()=>{for(const lang of ['fr','de','en'])for(const k of ['remainingShort','estimatedShort','costByDepartment'])assert.notEqual(t(k,lang),k)})
+
+test('Department picker starts closed, closes on selection and keeps active filter visible',()=>{
+ assert.ok(app.includes('showDepartments=ref(false)'))
+ assert.ok(app.includes('v-show="showDepartments" id="shopping-departments"'))
+ assert.ok(app.includes(':aria-expanded="showDepartments"'))
+ assert.ok(app.includes('function selectDepartment(id){category.value=id;showDepartments.value=false}'))
+ assert.ok(app.includes('@click="selectDepartment(c.id)"'))
+ assert.ok(app.includes('@click="selectDepartment(\'all\')"'))
+})

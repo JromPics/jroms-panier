@@ -41,3 +41,11 @@ Object.assign(strings,{
  partialEstimate:['Estimation partielle','Schätzung unvollständig','Partial estimate'],
  tapPriceHint:['Modifiez le prix directement sur chaque article.','Preise direkt am jeweiligen Artikel ändern.','Edit prices directly on each item.']
 })
+
+Object.assign(strings,{
+ remainingShort:['restants','übrig','left'],
+ estimatedShort:['estim.','geschätzt','est.'],
+ costByDepartment:['Coûts par rayon','Kosten nach Abteilung','Costs by department']
+})
+
+Object.assign(strings,{collapseDetails:['Replier','Einklappen','Collapse'],partialShort:['partiel','teilweise','partial']})

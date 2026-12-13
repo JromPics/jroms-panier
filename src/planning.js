@@ -61,3 +61,10 @@ export function budgetSummary(items,prices,limit){
  const b=validPrice(limit)?Number(limit):null;
  return {...c,limit:b,spent, cashRemaining:b===null?null:(cents(b)-cents(spent))/100,projectedRemaining:b===null?null:(cents(b)-cents(c.total))/100};
 }
+
+// Kosten nach Abteilung: dieselbe Cent-Rundung wie die Gesamtübersicht.
+export function categoryCosts(items,prices,products){
+ const lookup=new Map(products.map(p=>[p.id,p.category]));const grouped=new Map();
+ for(const i of items){const id=lookup.get(i.id)||'other';if(!grouped.has(id))grouped.set(id,[]);grouped.get(id).push(i)}
+ return [...grouped].map(([id,rows])=>({id,...budgetSummary(rows,prices,null)}));
+}
