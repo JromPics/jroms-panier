@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { defaultState, restore, itemKey } from '../src/model.js'
 import { catalog } from '../src/catalog.js'
-import { cleanRecipe, planNeeds, transferPlan, recipeSearch, costSummary, monday, addDays, validDate, validPrice } from '../src/planning.js'
+import { cleanRecipe, planNeeds, transferPlan, recipeSearch, costSummary, itemCost, cleanPrice, monday, addDays, validDate, validPrice } from '../src/planning.js'
 import { recipes } from '../src/recipes.js'
 const ids=new Set(catalog.map(p=>p.id));const own=cleanRecipe({id:'own-test',fr:'Riz',de:'Reisgericht',en:'Rice dish',type:'vegan',ingredients:[{id:'rice',qty:200,unit:'g'}]},ids)
 const entry=(id='a',persons=2)=>({id,recipeId:own.id,date:'2026-12-14',meal:'dinner',persons,sent:false})
@@ -16,3 +16,9 @@ test('Transfer resets already purchased quantity instead of adding it',()=>{cons
 test('Estimated costs convert units and exclude unknown prices',()=>{const items=[{id:'rice',qty:500,unit:'g',done:false},{id:'rice',qty:1,unit:'pack',done:true}];const c=costSummary(items,{[itemKey(items[0])]:{unit:'kg',amount:3}});assert.deepEqual(c,{total:1.5,open:1.5,unknown:1,unknownOpen:0});assert.equal(validPrice(' '),false)})
 test('Save and restore own recipes, pantry, plan, prices and budget',()=>{const s={...defaultState(),ownRecipes:[own],plan:[entry()],pantry:[{id:'rice',qty:1,unit:'kg'}],prices:{'rice:g':{unit:'kg',amount:3}},budget:40};const r=restore(JSON.parse(JSON.stringify(s)));assert.equal(r.ownRecipes.length,1);assert.deepEqual(r.plan,s.plan);assert.equal(r.pantry[0].qty,1);assert.equal(r.prices['rice:g'].amount,3);assert.equal(r.budget,40)})
 test('All recipes include own and dessert; own filter is exclusive',()=>{const all=[...recipes,own];assert.equal(recipeSearch(all,'').length,91);assert.equal(recipeSearch(all,'','own').length,1);assert.equal(recipeSearch(all,'','dessert').length,15)})
+
+test('Price for current quantity is not multiplied by grams',()=>{assert.equal(itemCost({qty:250,unit:'g'},{qty:250,unit:'g',amount:2.49}),2.49)})
+test('Reference amount and kg conversions',()=>{assert.equal(itemCost({qty:250,unit:'g'},{qty:1,unit:'kg',amount:12}),3);assert.equal(itemCost({qty:250,unit:'g'},{qty:500,unit:'g',amount:4}),2)})
+test('Whole packages are optional and round up',()=>{assert.equal(itemCost({qty:250,unit:'g'},{qty:500,unit:'g',amount:4,whole:true}),4);assert.equal(itemCost({qty:1.2,unit:'kg'},{qty:500,unit:'g',amount:4,whole:true}),12)})
+test('Legacy prices preserve their meaning; new reference survives reload',()=>{assert.equal(itemCost({qty:250,unit:'g'},{unit:'g',amount:.4}),100);const s={...defaultState(),prices:{'rice:g':{unit:'g',qty:500,amount:2.49,whole:true}}};assert.deepEqual(restore(s).prices['rice:g'],s.prices['rice:g'])})
+test('Invalid reference prices do not enter totals',()=>{assert.equal(cleanPrice({unit:'g',amount:2,qty:0}),null);assert.equal(itemCost({qty:250,unit:'g'},{unit:'piece',amount:2,qty:1}),null);assert.equal(itemCost({qty:250,unit:'g'},{unit:'g',amount:'',qty:250}),null)})

@@ -16,7 +16,7 @@ export function restoreExtras(raw,ids){
  const seen=new Set();e.ownRecipes=(Array.isArray(raw.ownRecipes)?raw.ownRecipes:[]).map(r=>cleanRecipe(r,ids)).filter(r=>r&&!seen.has(r.id)&&seen.add(r.id))
  const rid=new Set([...recipes,...e.ownRecipes].map(r=>r.id));const planIds=new Set()
  e.plan=(Array.isArray(raw.plan)?raw.plan:[]).filter(p=>p&&typeof p.id==='string'&&!planIds.has(p.id)&&rid.has(p.recipeId)&&validDate(p.date)&&['breakfast','lunch','dinner','snack'].includes(p.meal)&&planIds.add(p.id)).map(p=>({id:p.id,recipeId:p.recipeId,date:p.date,meal:p.meal,persons:portionCount(p.persons),sent:!!p.sent}))
- for(const [k,v] of Object.entries(raw.prices||{})){if(v&&units.includes(v.unit)&&ids.has(k.slice(0,k.lastIndexOf(':')))&&k.endsWith(':'+dimension(v.unit))&&validPrice(v.amount))e.prices[k]={unit:v.unit,amount:Number(v.amount)}}
+ for(const [k,v] of Object.entries(raw.prices||{})){if(v&&units.includes(v.unit)&&ids.has(k.slice(0,k.lastIndexOf(':')))&&k.endsWith(':'+dimension(v.unit))&&validPrice(v.amount)){const price=cleanPrice(v);if(price)e.prices[k]=price}}
  if(validPrice(raw.budget))e.budget=Number(raw.budget);return e
 }
 export const validPrice=n=>n!==null&&n!==undefined&&String(n).trim()!==''&&Number.isFinite(Number(n))&&Number(n)>=0&&Number(n)<=1000000
@@ -37,4 +37,19 @@ export function planNeeds(entries,all,pantry=[],usePantry=true){
 }
 // Ein Plan wird nur einmal übernommen. Vorräte gelten danach als verplant, nicht erneut verfügbar.
 export function transferPlan(state,entries,all,usePantry=true){const n=planNeeds(entries,all,state.pantry,usePantry);const ids=new Set(n.entries);return {...state,items:n.missing.reduce(mergeIngredient,state.items),pantry:n.stock,plan:state.plan.map(p=>ids.has(p.id)?{...p,sent:true}:p)}}
-export function costSummary(items,prices){let total=0,open=0,unknown=0,unknownOpen=0;for(const i of items){const p=prices[itemKey(i)];if(!p||!validPrice(p.amount)||dimension(i.unit)!==dimension(p.unit)){unknown++;if(!i.done)unknownOpen++;continue}const cents=Math.round(i.qty*factor(i.unit)/factor(p.unit)*p.amount*100);total+=cents;if(!i.done)open+=cents}return {total:total/100,open:open/100,unknown,unknownOpen}}
+// Alte Preise hatten immer die Bezugsmenge 1. Diese Bedeutung bleibt erhalten.
+export function cleanPrice(p){
+ if(!p||!units.includes(p.unit)||!validPrice(p.amount))return null
+ const qty=p.qty===undefined?1:Number(p.qty)
+ if(!validQty(qty))return null
+ return {unit:p.unit,amount:Number(p.amount),qty,whole:!!p.whole}
+}
+export function itemCost(i,raw){
+ const p=cleanPrice(raw)
+ if(!p||dimension(i.unit)!==dimension(p.unit)||!Number.isFinite(i.qty)||i.qty<=0)return null
+ const ratio=i.qty*factor(i.unit)/(p.qty*factor(p.unit))
+ // Packungspreise optional auf ganze Gebinde aufrunden.
+ const multiplier=p.whole?Math.ceil(ratio-Number.EPSILON*Math.max(1,ratio)*4):ratio
+ return Math.round(multiplier*p.amount*100)/100
+}
+export function costSummary(items,prices){let total=0,open=0,unknown=0,unknownOpen=0;for(const i of items){const cost=itemCost(i,prices[itemKey(i)]);if(cost===null){unknown++;if(!i.done)unknownOpen++;continue}const cents=Math.round(cost*100);total+=cents;if(!i.done)open+=cents}return {total:total/100,open:open/100,unknown,unknownOpen}}
