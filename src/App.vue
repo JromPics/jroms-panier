@@ -1,11 +1,11 @@
 <script setup>
 import { computed, ref, watch, onMounted, nextTick } from 'vue'
 import { catalog, categories, languageIndex } from './catalog.js'
-import { defaultState, restore, addItem, searchProducts, languagePairs, setLanguagePair, itemKey, toggleItem, changeUnit, roundQty, units, mergeIngredient, dimension } from './model.js'
+import { defaultState, restore, searchProducts, languagePairs, setLanguagePair, itemKey, toggleItem, changeUnit, roundQty, units, mergeIngredient, dimension } from './model.js'
 import { recipes, scaledIngredients, addRecipe, portionCount } from './recipes.js'
-import { cleanRecipe, localDate, addDays, monday, validDate, planNeeds, transferPlan, recipeSearch, validQty, validPrice, costSummary, budgetSummary, categoryCosts, cleanPrice, itemCost } from './planning.js'
+import { cleanRecipe, localDate, addDays, monday, validDate, planNeeds, transferPlan, recipeSearch, validQty, validPrice, tripBudget, archiveCompleted, preserveReplacedPurchases, finishTrip, manualIngredient, cleanPrice, itemCost } from './planning.js'
 import { t as translate } from './i18n.js'
-import { shoppingView, setVisibleDone, removeVisibleDone } from './shopping.js'
+import { shoppingView, setVisibleDone } from './shopping.js'
 const KEY='mon-panier-v1'
 const storageError=ref(false)
 function load(){try{return restore(JSON.parse(localStorage.getItem(KEY)))}catch{storageError.value=true;return defaultState()}}
@@ -47,10 +47,13 @@ const needs=computed(()=>planNeeds(weekPlan.value,allRecipes.value,state.value.p
 const recipeById=computed(()=>Object.fromEntries(allRecipes.value.map(r=>[r.id,r])))
 const dateLabel=d=>new Intl.DateTimeFormat(state.value.primary,{weekday:'short',day:'numeric',month:'short'}).format(new Date(d+'T12:00:00'))
 const pantryDraft=ref({id:'',qty:1,unit:'piece'}), priceDraft=ref(null), priceDialog=ref(null)
-const costs=computed(()=>costSummary(state.value.items,state.value.prices))
-const budget=computed(()=>budgetSummary(state.value.items,state.value.prices,state.value.budget))
-// Budgetübersicht ist unabhängig von den aktuellen Listenfiltern.
-const budgetCategories=computed(()=>categoryCosts(state.value.items,state.value.prices,products.value))
+// Aktiver Einkauf: offene und erledigte Kosten bis zum expliziten Abschluss.
+const budget=computed(()=>tripBudget(state.value,products.value))
+const lastTrip=computed(()=>state.value.shoppingHistory[0]||null)
+const showHistory=ref(false)
+const costs=budget
+const budgetCategories=computed(()=>budget.value.categories)
+const suggestedIngredient=id=>manualIngredient(id,state.value.prices)
 const editingQty=ref(null), showListSearch=ref(false), showDepartments=ref(false)
 // Die gewählte Abteilung bleibt auch nach dem Einklappen aktiv.
 function selectDepartment(id){category.value=id;showDepartments.value=false}
@@ -58,7 +61,7 @@ function toggleQuantity(i){const key=itemKey(i);editingQty.value=editingQty.valu
 function toggleListSearch(){showListSearch.value=!showListSearch.value;if(!showListSearch.value)listQuery.value=''}
 const money=n=>new Intl.NumberFormat(state.value.primary,{style:'currency',currency:'EUR'}).format(n)
 function planRecipe(){if(!selectedRecipe.value||!validDate(planDraft.value.date))return;state.value.plan.push({id:uid('plan'),recipeId:selectedRecipe.value.id,date:planDraft.value.date,meal:planDraft.value.meal,persons:persons.value,sent:false});week.value=monday(planDraft.value.date);selectedRecipe.value=null;recipeMode.value='plan';message.value=t('planned');undo.value=null}
-function sendWeek(){if(!needs.value.entries.length||!confirm(t('transferConfirm')))return;state.value=transferPlan(state.value,weekPlan.value,allRecipes.value,usePantry.value);undo.value=null;resetList();tab.value='list';message.value=t('recipeAdded')}
+function sendWeek(){if(!needs.value.entries.length||!confirm(t('transferConfirm')))return;state.value=preserveReplacedPurchases(state.value,transferPlan(state.value,weekPlan.value,allRecipes.value,usePantry.value),products.value);undo.value=null;resetList();tab.value='list';message.value=t('recipeAdded')}
 function removePlan(id){const entry=state.value.plan.find(x=>x.id===id);if(entry?.sent&&!confirm(t('removeSent')))return;state.value.plan=state.value.plan.filter(x=>x.id!==id);undo.value=null}
 function addStock(){const d=pantryDraft.value;if(!byId.value[d.id]||!validQty(d.qty))return;state.value.pantry=mergeIngredient(state.value.pantry,{...d,qty:Number(d.qty)});undo.value=null;pantryDraft.value={id:'',qty:1,unit:'piece'}}
 function removeStock(key){state.value.pantry=state.value.pantry.filter(x=>itemKey(x)!==key);undo.value=null}
@@ -85,7 +88,7 @@ function deleteOwn(r){if(state.value.plan.some(x=>x.recipeId===r.id)){message.va
 function openRecipe(r){recipeMode.value='browse';selectedRecipe.value=r;persons.value=2;excluded.value=[];message.value='';window.scrollTo(0,0)}
 function favorite(r){const f=state.value.favorites;state.value.favorites=f.includes(r.id)?f.filter(id=>id!==r.id):[...f,r.id]}
 function toggleIngredient(id){excluded.value=excluded.value.includes(id)?excluded.value.filter(x=>x!==id):[...excluded.value,id]}
-function sendRecipe(){if(!selectedRecipe.value||ingredients.value.every(i=>excluded.value.includes(i.id)))return;snapshot();state.value.items=addRecipe(state.value.items,selectedRecipe.value,persons.value,excluded.value);resetList();tab.value='list';message.value=t('recipeAdded');window.scrollTo(0,0)}
+function sendRecipe(){if(!selectedRecipe.value||ingredients.value.every(i=>excluded.value.includes(i.id)))return;snapshot();state.value=preserveReplacedPurchases(state.value,{...state.value,items:addRecipe(state.value.items,selectedRecipe.value,persons.value,excluded.value)},products.value);resetList();tab.value='list';message.value=t('recipeAdded');window.scrollTo(0,0)}
 function resetList(){query.value='';showCustom.value=false;filter.value='open';category.value='all';listQuery.value='';listTools.value='none';editingQty.value=null;showListSearch.value=false;showDepartments.value=false}
 function toggle(i){snapshot();state.value.items=toggleItem(state.value.items,itemKey(i));message.value=''}
 function setAll(done){snapshot();state.value.items=setVisibleDone(state.value.items,visible.value,done);message.value=''}
@@ -94,11 +97,17 @@ function setQty(i,event){const n=Number(event.target.value);if(!Number.isFinite(
 const qtyStep=i=>({g:50,ml:50,kg:.1,l:.1}[i.unit]||1)
 
 const label=(p,lang)=>p?.[lang]?.trim()||'—'
-function add(id){snapshot();state.value.items=addItem(state.value.items,id);resetList();message.value=t('added')}
-function snapshot(){undo.value=state.value.items.map(i=>({...i}))}
+function add(id){snapshot();state.value=preserveReplacedPurchases(state.value,{...state.value,items:mergeIngredient(state.value.items,suggestedIngredient(id))},products.value);resetList();message.value=t('added')}
+function snapshot(){undo.value={items:state.value.items.map(i=>({...i})),sessionPurchases:[...state.value.sessionPurchases],shoppingHistory:[...state.value.shoppingHistory]}}
 function remove(key){snapshot();state.value.items=state.value.items.filter(i=>itemKey(i)!==key);message.value=t('deleted')}
-function clearDone(){snapshot();state.value.items=removeVisibleDone(state.value.items,visible.value);message.value=t('deleted')}
-function restoreUndo(){if(undo.value){state.value.items=undo.value;undo.value=null;message.value=''}}
+function completeShopping(){
+ if(pending.value||!budget.value.count)return;
+ if(budget.value.unknown&&!confirm(t('finishUnknownConfirm')))return;
+ snapshot();state.value=finishTrip(state.value,products.value);resetList();message.value=t('tripFinished');
+}
+function clearCompletedCart(){if(!pending.value){completeShopping();return}snapshot();state.value=archiveCompleted(state.value,new Set(state.value.items.filter(i=>i.done).map(itemKey)),products.value);message.value=t('completedCleared')}
+function clearDone(){const keys=new Set(visible.value.filter(i=>i.done).map(itemKey));if(!pending.value&&keys.size===completed.value){completeShopping();return}snapshot();state.value=archiveCompleted(state.value,keys,products.value);message.value=t('completedCleared')}
+function restoreUndo(){if(undo.value){Object.assign(state.value,undo.value);undo.value=null;message.value=''}}
 function changeQty(i,delta){snapshot();i.qty=Math.max(Math.min(i.qty,qtyStep(i)),Math.min(1000000000,roundQty(i.qty+delta*qtyStep(i))));message.value=''}
 function openCustom(){draft.value={fr:state.value.primary==='fr'?query.value:'',de:state.value.primary==='de'?query.value:'',en:state.value.primary==='en'?query.value:'',category:'other',partitive:''};showCustom.value=true}
 function saveCustom(){const p=Object.fromEntries(Object.entries(draft.value).map(([k,v])=>[k,v.trim()]));if(!p[state.value.primary]||!p[state.value.secondary])return;const id='custom-'+(globalThis.crypto?.randomUUID?.()??Date.now()+'-'+Math.random().toString(36).slice(2));state.value.custom.push({...p,id,aliases:''});add(id)}
@@ -118,22 +127,28 @@ onMounted(()=>{window.addEventListener('beforeinstallprompt',e=>{e.preventDefaul
  <template v-if="tab==='list'">
   <div class="heading"><div><div class="eyebrow muted">{{pending}} {{t('open')}}</div><h1>{{t('list')}}</h1></div><div class="count">{{completed}}<small> / {{state.items.length}}</small></div></div>
   <div class="shopping-tools">
-    <button class="tool-summary" :aria-expanded="listTools==='budget'" :class="{selected:listTools==='budget'}" @click="listTools=listTools==='budget'?'none':'budget'"><span><small>{{t('budget')}}</small><strong :class="{'over-budget':budget.projectedRemaining!==null&&budget.projectedRemaining<0}">{{budget.projectedRemaining===null?money(costs.total):money(budget.projectedRemaining)}} <small class="inline-label">{{t(budget.limit===null?'estimatedShort':'remainingShort')}}{{costs.unknown?' · '+t('partialShort'):''}}</small></strong></span><span class="tool-chevron" aria-hidden="true">{{listTools==='budget'?'⌃':'⌄'}}</span></button>
+    <button class="tool-summary" :aria-expanded="listTools==='budget'" :class="{selected:listTools==='budget'}" @click="listTools=listTools==='budget'?'none':'budget'"><span><small>{{t('budget')}}</small><strong :class="{'over-budget':budget.projectedRemaining!==null&&budget.projectedRemaining<0}">{{budget.projectedRemaining===null?money(costs.total):money(budget.projectedRemaining)}} <small class="inline-label">{{t(budget.limit===null?'estimatedShort':'remainingShort')}}{{costs.unknown?' · '+t('partialShort'):''}}</small></strong><small v-if="!budget.count&&lastTrip&&lastTrip.remaining!==null" class="previous-trip-caption">{{t('lastTrip')}}: {{money(lastTrip.remaining)}} {{t('remainingShort')}}<template v-if="lastTrip.unknown"> · {{t('partialShort')}}</template></small></span><span class="tool-chevron" aria-hidden="true">{{listTools==='budget'?'⌃':'⌄'}}</span></button>
     <button class="tool-summary" :aria-expanded="listTools==='pantry'" :class="{selected:listTools==='pantry'}" @click="listTools=listTools==='pantry'?'none':'pantry'"><span><small>{{t('pantry')}}</small><strong>{{state.pantry.length}} <small class="inline-label">{{t('products')}}</small></strong></span><span class="tool-chevron" aria-hidden="true">{{listTools==='pantry'?'⌃':'⌄'}}</span></button>
   </div>
   <section v-if="listTools==='pantry'" class="panel planner"><h2>{{t('pantry')}}</h2><p class="muted">{{t('stockHint')}}</p><form class="planner-form" @submit.prevent="addStock"><label>{{t('products')}}<select v-model="pantryDraft.id" required><option value="" disabled>—</option><option v-for="p in products" :key="p.id" :value="p.id">{{label(p,state.primary)}} · {{label(p,state.secondary)}}</option></select></label><div class="planner-fields"><label>{{t('quantity')}}<input type="number" min="0.001" max="1000000" step="any" v-model.number="pantryDraft.qty" required/></label><label>{{t('unit')}}<select v-model="pantryDraft.unit"><option v-for="u in units" :key="u" :value="u">{{t(u)}}</option></select></label></div><button class="primary wide">{{t('add')}}</button></form><div class="planner-row" v-for="i in state.pantry" :key="itemKey(i)"><span>{{label(byId[i.id],state.primary)}} · {{fmt(i.qty)}} {{t(i.unit)}}</span><button class="ghost" @click="removeStock(itemKey(i))">{{t('remove')}}</button></div></section>
   <section v-if="listTools==='budget'" class="panel budget-card" :aria-label="t('budget')">
-    <div class="budget-head"><div><small>{{t('budgetAfterShopping')}}</small><strong :class="{'over-budget':budget.projectedRemaining!==null&&budget.projectedRemaining<0}">{{budget.projectedRemaining===null?'—':money(budget.projectedRemaining)}}</strong></div><button class="ghost" :aria-expanded="listTools==='budget'" @click="listTools=listTools==='budget'?'none':'budget'">{{t('collapseDetails')}} ⌃</button></div>
-    <div v-if="budget.limit!==null&&budget.limit>0" class="budget-track" role="img" :aria-label="t('estimatedTotal')+': '+money(costs.total)"><i :style="{width:Math.min(100,budget.spent/budget.limit*100)+'%'}"/><b :style="{width:Math.min(100-Math.min(100,budget.spent/budget.limit*100),costs.open/budget.limit*100)+'%'}"/></div>
-    <div class="budget-metrics"><div><small>{{t('budgetLimit')}}</small><strong>{{budget.limit===null?'—':money(budget.limit)}}</strong></div><div><small>{{t('spentEstimate')}}</small><strong>{{money(budget.spent)}}</strong></div><div><small>{{t('open')}}</small><strong>{{money(costs.open)}}</strong></div></div>
-    <p v-if="budget.cashRemaining!==null" class="budget-cash">{{t('remainingAfterPurchased')}}: <strong>{{money(budget.cashRemaining)}}</strong></p>
-    <p v-if="costs.unknown" class="budget-note">{{costs.unknown}} {{t('missingPrices')}} · {{t('partialEstimate')}}</p>
-    <div class="budget-edit"><label>{{t('budgetLimit')}} (€)<input type="number" inputmode="decimal" min="0" max="1000000" step="0.01" :value="state.budget??''" @change="state.budget=validPrice($event.target.value)?Number($event.target.value):null"/></label><p class="muted">{{t('tapPriceHint')}}</p><button class="primary wide" @click="listTools='none'">{{t('done')}}</button></div>
-    <div v-if="budgetCategories.length" class="budget-departments"><h2>{{t('costByDepartment')}}</h2><div class="budget-department" v-for="c in budgetCategories" :key="c.id"><div><strong>{{categories[c.id]?.[0]}} {{catName(c.id)}}</strong><small>{{t('open')}}: {{money(c.open)}} · {{t('done')}}: {{money(c.spent)}}</small><small v-if="c.unknown">{{c.unknown}} {{t('missingPrices')}}</small></div><strong>{{money(c.total)}}</strong></div></div>
+    <div class="budget-head"><div><small>{{t('tripBudget')}}</small><strong :class="{'over-budget':budget.projectedRemaining!==null&&budget.projectedRemaining<0}">{{budget.limit===null?money(costs.total):money(budget.projectedRemaining)}}</strong><small v-if="budget.limit!==null">{{t('budgetAfterShopping')}}</small></div><button class="ghost" :aria-expanded="listTools==='budget'" @click="listTools='none'">{{t('collapseDetails')}} ⌃</button></div>
+    <template v-if="budget.count">
+      <div v-if="budget.limit!==null&&budget.limit>0" class="budget-track" role="img" :aria-label="t('estimatedTotal')+': '+money(costs.total)"><b :style="{width:Math.min(100,costs.total/budget.limit*100)+'%'}"/></div>
+      <div class="budget-metrics"><div><small>{{t('budgetLimit')}}</small><strong>{{budget.limit===null?'—':money(budget.limit)}}</strong></div><div><small>{{t('spentEstimate')}}</small><strong>{{money(budget.spent)}}</strong></div><div><small>{{t('cartEstimate')}}</small><strong>{{money(budget.open)}}</strong></div></div>
+      <p v-if="budget.limit!==null" class="budget-note">{{t('remainingAfterPurchased')}}: <strong>{{money(budget.cashRemaining)}}</strong></p>
+      <p v-if="costs.unknown" class="budget-note">{{costs.unknown}} {{t('missingPrices')}} · {{t('partialEstimate')}}</p>
+      <p class="muted budget-note">{{t('tripHint')}}</p>
+    </template>
+    <p v-else class="muted budget-note">{{t('newTripHint')}}</p>
+    <div class="budget-edit"><label>{{t('budgetLimit')}} (€)<input type="number" inputmode="decimal" min="0" max="1000000" step="0.01" :value="state.budget??''" @change="state.budget=validPrice($event.target.value)?Number($event.target.value):null"/></label><p v-if="budget.count" class="muted">{{t('tapPriceHint')}}</p></div>
+    <div v-if="budgetCategories.length" class="budget-departments"><h2>{{t('costByDepartment')}}</h2><div class="budget-department" v-for="c in budgetCategories" :key="c.id"><div><strong>{{categories[c.id]?.[0]}} {{catName(c.id)}}</strong><small v-if="c.unknown">{{c.unknown}} {{t('missingPrices')}}</small></div><strong>{{money(c.total)}}</strong></div></div>
+    <div v-if="lastTrip" class="last-trip"><div><small>{{t('lastTrip')}} · {{dateLabel(lastTrip.date)}}</small><strong>{{lastTrip.remaining===null?money(lastTrip.spent):money(lastTrip.remaining)}} <small>{{t(lastTrip.remaining===null?'spentEstimate':'remainingShort')}}</small></strong><small v-if="lastTrip.unknown">{{lastTrip.unknown}} {{t('missingPrices')}} · {{t('partialEstimate')}}</small></div><button class="ghost" :aria-expanded="showHistory" @click="showHistory=!showHistory">{{t('history')}} {{showHistory?'⌃':'⌄'}}</button></div>
+    <div v-if="showHistory" class="trip-history"><div v-for="(r,index) in state.shoppingHistory" :key="index" class="budget-department"><div><strong>{{dateLabel(r.date)}} · {{r.count}} {{t('products')}}</strong><small>{{t('spentEstimate')}}: {{money(r.spent)}}<template v-if="r.unknown"> · {{r.unknown}} {{t('missingPrices')}}</template></small></div><strong>{{r.remaining===null?'—':money(r.remaining)}}</strong></div></div>
   </section>
   <div class="progress" role="progressbar" :aria-valuenow="completed" :aria-valuemax="state.items.length||1" aria-valuemin="0"><i :style="{width:(state.items.length?completed/state.items.length*100:0)+'%'}"/></div>
   <div class="search"><span aria-hidden="true">⌕</span><input v-model="query" :placeholder="t('search')" :aria-label="t('search')" @keydown.enter.prevent="matches.length?add(matches[0].id):openCustom()"/><button v-if="query" @click="query=''" :aria-label="t('clearSearch')">×</button><button v-else @click="openCustom" :aria-label="t('addCustom')">＋</button></div>
-  <div class="results" v-if="query.trim()"><button type="button" v-for="p in matches" :key="p.id" class="result resultbutton" @click="add(p.id)" :aria-label="t('add')+' '+label(p,state.primary)"><div><strong :lang="state.primary">{{label(p,state.primary)}}</strong><small :lang="state.secondary">{{label(p,state.secondary)}} · {{catName(p.category)}}</small></div><span class="square plus-symbol" aria-hidden="true">+</span></button><button class="wide ghost" @click="openCustom">＋ {{t('addCustom')}}</button></div>
+  <div class="results" v-if="query.trim()"><button type="button" v-for="p in matches" :key="p.id" class="result resultbutton" @click="add(p.id)" :aria-label="t('add')+' '+label(p,state.primary)"><div><strong :lang="state.primary">{{label(p,state.primary)}}</strong><small :lang="state.secondary">{{label(p,state.secondary)}} · {{catName(p.category)}}</small><small v-if="state.prices[itemKey(suggestedIngredient(p.id))]" class="remembered-price">{{fmt(suggestedIngredient(p.id).qty)}} {{t(suggestedIngredient(p.id).unit)}} · {{money(itemCost(suggestedIngredient(p.id),state.prices[itemKey(suggestedIngredient(p.id))]))}} · {{t('savedPrice')}}</small></div><span class="square plus-symbol" aria-hidden="true">+</span></button><button class="wide ghost" @click="openCustom">＋ {{t('addCustom')}}</button></div>
   <form v-if="showCustom" class="panel custom" @submit.prevent="saveCustom"><h2>{{t('addCustom')}}</h2><p class="muted">{{t('customHint')}}</p><label v-for="lng in [state.primary,state.secondary]" :key="lng">{{flags[lng]}} {{ {fr:'Français',de:'Deutsch',en:'English'}[lng] }}<input v-model.trim="draft[lng]" required/></label><label>{{t('category')}}<select v-model="draft.category"><option v-for="(c,id) in categories" :key="id" :value="id">{{c[0]}} {{catName(id)}}</option></select></label><div class="actions"><button type="button" class="ghost" @click="showCustom=false">{{t('cancel')}}</button><button class="primary">{{t('add')}}</button></div></form>
   <div class="notice" v-if="message||undo" role="status">{{message}} <button class="link" v-if="undo" @click="restoreUndo">{{t('undo')}}</button></div>
   <div class="filters status-filters"><button v-for="f in ['open','done','all']" :key="f" :class="{selected:filter===f}" :aria-pressed="filter===f" @click="filter=f">{{t(f)}} <span>{{f==='open'?pending:f==='done'?completed:state.items.length}}</span></button></div>
@@ -153,6 +168,7 @@ onMounted(()=>{window.addEventListener('beforeinstallprompt',e=>{e.preventDefaul
   </section>
   <div v-if="showListSearch" class="search list-search"><span aria-hidden="true">⌕</span><input v-model="listQuery" :placeholder="t('searchList')" :aria-label="t('searchList')"/><button v-if="listQuery" @click="listQuery=''" :aria-label="t('clearSearch')">×</button></div>
   <div class="listtools"><button v-if="filter==='open'&&visible.length" class="link" @click="setAll(true)">{{t(filteredList?'markVisible':'markAll')}}</button><button v-if="filter==='done'&&visibleDone" class="link" @click="setAll(false)">{{t(filteredList?'reopenVisible':'reopenAll')}}</button></div>
+  <div v-if="filter==='done'&&completed" class="completed-summary"><span>{{t('completedEstimate')}} <strong>{{money(budget.spent)}}</strong><small v-if="budget.unknownSpent">{{budget.unknownSpent}} {{t('missingPrices')}}</small><small v-if="budget.limit!==null">{{t('remainingAfterPurchased')}}: {{money(budget.cashRemaining)}}</small></span><button class="ghost" @click="clearCompletedCart">{{t(pending?'clearAllCompleted':'finishShopping')}} ({{completed}})</button></div>
   <section class="group" v-for="g in groups" :key="g.id"><h2>{{g.c[0]}} {{catName(g.id)}} <small>{{g.items.length}}</small></h2>
    <article v-for="i in g.items" :key="itemKey(i)" class="item" :class="{checked:i.done}">
     <div class="itemtop"><input type="checkbox" :checked="i.done" @change="toggle(i)" :aria-label="label(byId[i.id],state.primary)"/><button class="product productbutton" @click="toggle(i)" :aria-pressed="i.done"><strong :lang="state.primary">{{label(byId[i.id],state.primary)}}</strong><small :lang="state.secondary">{{label(byId[i.id],state.secondary)}}</small></button><button class="icon trash" @click="remove(itemKey(i))" :aria-label="t('remove')+' '+label(byId[i.id],state.primary)"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg></button></div>
@@ -161,7 +177,7 @@ onMounted(()=>{window.addEventListener('beforeinstallprompt',e=>{e.preventDefaul
 
    </article>
   </section>
-  <div v-if="!groups.length" class="empty">{{!listQuery&&category!=='all'&&filter==='open'?'✓':'🧺'}}<p>{{t(listQuery?'empty':category!=='all'&&filter==='open'?'departmentDone':category==='all'?(filter==='done'?'emptyDone':filter==='open'&&state.items.length?'emptyOpen':'empty'):'empty')}}</p><button v-if="category!=='all'||listQuery" class="ghost" @click="category='all';listQuery=''">{{t('showAll')}}</button></div><button v-if="visibleDone&&filter!=='open'" class="ghost wide" @click="clearDone">{{t(filteredList?'clearVisibleDone':'clearDone')}} ({{visibleDone}})</button>
+  <div v-if="!groups.length" class="empty">{{!listQuery&&category!=='all'&&filter==='open'?'✓':'🧺'}}<p>{{t(listQuery?'empty':category!=='all'&&filter==='open'?'departmentDone':category==='all'?(filter==='done'?'emptyDone':filter==='open'&&state.items.length?'emptyOpen':'empty'):'empty')}}</p><button v-if="category!=='all'||listQuery" class="ghost" @click="category='all';listQuery=''">{{t('showAll')}}</button></div><button v-if="filter==='open'&&!pending&&budget.count" class="primary wide" @click="completeShopping">{{t('finishShopping')}}</button><button v-if="visibleDone&&filter!=='open'&&(filter!=='done'||filteredList)" class="ghost wide" @click="clearDone">{{t(filteredList?'clearVisibleDone':'clearDone')}} ({{visibleDone}})</button>
  </template>
  <template v-else-if="tab==='recipes'">
   <div v-if="!selectedRecipe" class="filters"><button :class="{selected:recipeMode==='browse'}" @click="recipeMode='browse'">{{t('recipes')}}</button><button :class="{selected:recipeMode==='plan'}" @click="recipeMode='plan'">{{t('weekPlan')}}</button><button :class="{selected:recipeMode==='edit'}" @click="newRecipe()">＋ {{t('ownRecipe')}}</button></div>
@@ -191,7 +207,7 @@ onMounted(()=>{window.addEventListener('beforeinstallprompt',e=>{e.preventDefaul
    <section class="panel preparation"><h2>{{t('directions')}}</h2><p :lang="state.primary">{{selectedRecipe.steps[state.primary]}}</p><p class="muted" :lang="state.secondary">{{selectedRecipe.steps[state.secondary]}}</p><small>{{t('recipeNote')}}</small></section>
   </template>
  </template>
- <template v-else><button class="ghost" @click="toggleSettings">← {{t('back')}}</button><h1>{{t('settings')}}</h1><div class="panel"><h2>{{t('pair')}}</h2><div class="pair" role="group" :aria-label="t('pair')"><button v-for="p in pairs" :key="p.value" type="button" :class="{selected:pair===p.value}" :aria-pressed="pair===p.value" @click="selectPair(p.value)">{{p.label}}</button></div><p class="muted">{{flags[state.primary]}} {{t('primary')}} · {{flags[state.secondary]}} {{t('secondary')}}</p><label>{{t('theme')}}<select v-model="state.theme"><option v-for="v in ['light','dark']" :key="v" :value="v">{{t(v)}}</option></select></label></div><div class="panel"><p>{{t('storage')}}</p><button class="ghost wide" @click="exportData">{{t('export')}}</button><button class="ghost wide" @click="importInput.click()">{{t('import')}}</button><input ref="importInput" type="file" accept="application/json,.json" hidden @change="importData"/><button class="primary wide" @click="install">{{t('install')}}</button><small>Mon Panier 0.7.3 · {{products.length}} {{t('products')}}</small></div><div class="notice" role="status">{{message}}</div></template>
+ <template v-else><button class="ghost" @click="toggleSettings">← {{t('back')}}</button><h1>{{t('settings')}}</h1><div class="panel"><h2>{{t('pair')}}</h2><div class="pair" role="group" :aria-label="t('pair')"><button v-for="p in pairs" :key="p.value" type="button" :class="{selected:pair===p.value}" :aria-pressed="pair===p.value" @click="selectPair(p.value)">{{p.label}}</button></div><p class="muted">{{flags[state.primary]}} {{t('primary')}} · {{flags[state.secondary]}} {{t('secondary')}}</p><label>{{t('theme')}}<select v-model="state.theme"><option v-for="v in ['light','dark']" :key="v" :value="v">{{t(v)}}</option></select></label></div><div class="panel"><p>{{t('storage')}}</p><button class="ghost wide" @click="exportData">{{t('export')}}</button><button class="ghost wide" @click="importInput.click()">{{t('import')}}</button><input ref="importInput" type="file" accept="application/json,.json" hidden @change="importData"/><button class="primary wide" @click="install">{{t('install')}}</button><small>Mon Panier 0.7.4 · {{products.length}} {{t('products')}}</small></div><div class="notice" role="status">{{message}}</div></template>
  <p v-if="storageError" class="notice">{{t('storageError')}}</p>
  </main>
  <dialog ref="priceDialog" class="price-dialog" aria-labelledby="price-title" @close="priceDraft=null" @click.self="closePrice">
@@ -201,6 +217,7 @@ onMounted(()=>{window.addEventListener('beforeinstallprompt',e=>{e.preventDefaul
       <label>{{t('setPrice')}} (€)<input v-model="priceDraft.amount" inputmode="decimal" type="number" min="0" max="1000000" step="0.01" required/></label>
       <div class="planner-fields"><label>{{t('priceBasisQty')}}<input v-model="priceDraft.qty" inputmode="decimal" type="number" min="0.001" max="1000000" step="any" required/></label><label>{{t('unit')}}<select v-model="priceDraft.unit"><option v-for="u in priceUnits" :key="u" :value="u">{{t(u)}}</option></select></label></div>
       <label class="toggle"><span>{{t('wholePacks')}}</span><input type="checkbox" v-model="priceDraft.whole"/></label>
+      <p class="muted price-memory-note">{{t('priceMemoryHint')}}</p>
       <p v-if="draftCost!==null"><strong>{{t('estimatedItem')}}: {{money(draftCost)}}</strong></p>
       <div class="filters"><button type="button" @click="closePrice">{{t('cancel')}}</button><button v-if="state.prices[priceDraft.key]" type="button" @click="clearPrice">{{t('removePrice')}}</button></div>
       <button class="primary wide">{{t('save')}}</button>

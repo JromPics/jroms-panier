@@ -49,3 +49,30 @@ Object.assign(strings,{
 })
 
 Object.assign(strings,{collapseDetails:['Replier','Einklappen','Collapse'],partialShort:['partiel','teilweise','partial']})
+
+Object.assign(strings,{
+ cartBudget:['Budget du panier','Warenkorb-Budget','Cart budget'],
+ cartEmpty:['Panier vide','Warenkorb leer','Cart empty'],
+ cartRemaining:['Reste après les achats à faire (estim.)','Übrig nach den noch offenen Käufen (geschätzt)','Left after outstanding purchases (est.)'],
+ cartEstimate:['Achats à faire (estim.)','Noch zu kaufen (geschätzt)','To buy (est.)'],
+ cartOnlyHint:['Seuls les articles à acheter sont inclus.','Nur Artikel unter „Zu kaufen“ werden berücksichtigt.','Only items to buy are included.'],
+ cartEmptyHint:['Aucun achat à faire. Les prix enregistrés sont conservés.','Nichts zu kaufen. Gespeicherte Preise bleiben erhalten.','Nothing to buy. Saved prices are retained.'],
+ savedPrice:['prix mémorisé','gespeicherter Preis','saved price'],
+ priceMemoryHint:['Le prix est mémorisé pour ce produit et cette unité. Vous pouvez le modifier ou le supprimer à tout moment.','Der Preis wird für dieses Produkt und diese Mengeneinheit gespeichert. Du kannst ihn jederzeit ändern oder entfernen.','The price is remembered for this product and unit type. You can edit or remove it anytime.'],
+ completedEstimate:['Achats cochés (estim.)','Erledigte Käufe (geschätzt)','Completed purchases (est.)'],
+ clearAllCompleted:['Supprimer tous les articles achetés','Alle erledigten Artikel löschen','Clear all completed items'],
+ finishShopping:['Terminer les courses','Einkauf abschließen','Finish shopping'],
+ completedCleared:['Articles achetés supprimés. Prix conservés.','Erledigte Artikel gelöscht. Preise bleiben gespeichert.','Completed items cleared. Prices retained.'],
+ removePrice:['Oublier le prix mémorisé','Gespeicherten Preis löschen','Forget saved price']
+})
+
+Object.assign(strings,{
+ tripBudget:['Budget des courses','Einkaufsbudget','Shopping budget'],
+ tripHint:['Les achats cochés restent inclus jusqu’à la fin des courses.','Abgehakte Artikel zählen bis zum Einkaufsabschluss weiter zum Budget.','Checked items remain included until checkout.'],
+ newTripHint:['Nouvelles courses : le budget initial et les prix sont conservés.','Neuer Einkauf: Startbudget und gespeicherte Preise bleiben erhalten.','New trip: your starting budget and saved prices are retained.'],
+ lastTrip:['Dernières courses','Letzter Einkauf','Last shopping trip'],
+ history:['Historique','Verlauf','History'],
+ tripFinished:['Courses terminées. Budget réinitialisé, prix conservés.','Einkauf abgeschlossen. Startbudget wieder verfügbar, Preise gespeichert.','Shopping completed. Budget reset, prices retained.'],
+ finishUnknownConfirm:['Des articles n’ont pas de prix. Terminer avec une estimation partielle ?','Einige Artikel haben keinen Preis. Einkauf mit unvollständiger Schätzung abschließen?','Some items have no price. Finish with a partial estimate?'],
+ completedCleared:['Articles cochés archivés pour ces courses. Prix conservés.','Erledigte Artikel archiviert. Preise und bisherige Ausgaben bleiben erhalten.','Completed items archived for this trip. Prices retained.']
+})

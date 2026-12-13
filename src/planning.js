@@ -1,7 +1,7 @@
 import {itemKey, factor, dimension, units, roundQty, mergeIngredient, normalize} from './model.js'
 import {recipes, scaledIngredients, portionCount} from './recipes.js'
 // Mengen im Vorrat bleiben nach Einheitendimension getrennt. Keine Schätzung von Stückgewichten.
-export const extras=()=>({pantry:[],plan:[],ownRecipes:[],prices:{},budget:null})
+export const extras=()=>({pantry:[],plan:[],ownRecipes:[],prices:{},budget:null,sessionPurchases:[],shoppingHistory:[]})
 export const validQty=n=>Number.isFinite(Number(n))&&Number(n)>=.001&&Number(n)<=1000000
 export function validIngredient(i,ids){return i&&ids.has(i.id)&&units.includes(i.unit)&&validQty(i.qty)}
 export function cleanRecipe(r,ids){
@@ -17,7 +17,10 @@ export function restoreExtras(raw,ids){
  const rid=new Set([...recipes,...e.ownRecipes].map(r=>r.id));const planIds=new Set()
  e.plan=(Array.isArray(raw.plan)?raw.plan:[]).filter(p=>p&&typeof p.id==='string'&&!planIds.has(p.id)&&rid.has(p.recipeId)&&validDate(p.date)&&['breakfast','lunch','dinner','snack'].includes(p.meal)&&planIds.add(p.id)).map(p=>({id:p.id,recipeId:p.recipeId,date:p.date,meal:p.meal,persons:portionCount(p.persons),sent:!!p.sent}))
  for(const [k,v] of Object.entries(raw.prices||{})){if(v&&units.includes(v.unit)&&ids.has(k.slice(0,k.lastIndexOf(':')))&&k.endsWith(':'+dimension(v.unit))&&validPrice(v.amount)){const price=cleanPrice(v);if(price)e.prices[k]=price}}
- if(validPrice(raw.budget))e.budget=Number(raw.budget);return e
+ if(validPrice(raw.budget))e.budget=Number(raw.budget);
+ e.sessionPurchases=restorePurchases(raw.sessionPurchases);
+ e.shoppingHistory=(Array.isArray(raw.shoppingHistory)?raw.shoppingHistory:[]).map(restoreReceipt).filter(Boolean).slice(0,30);
+ return e
 }
 export const validPrice=n=>n!==null&&n!==undefined&&String(n).trim()!==''&&Number.isFinite(Number(n))&&Number(n)>=0&&Number(n)<=1000000
 export function localDate(d=new Date()){return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`}
@@ -67,4 +70,61 @@ export function categoryCosts(items,prices,products){
  const lookup=new Map(products.map(p=>[p.id,p.category]));const grouped=new Map();
  for(const i of items){const id=lookup.get(i.id)||'other';if(!grouped.has(id))grouped.set(id,[]);grouped.get(id).push(i)}
  return [...grouped].map(([id,rows])=>({id,...budgetSummary(rows,prices,null)}));
+}
+
+// Nur noch benötigte Artikel gehören zum Warenkorb-Budget. Abteilungs- und
+// Suchfilter verändern die Gesamtsumme nicht. Erledigte Artikel sind separat.
+export function cartBudget(items,prices,limit,products){
+ const active=items.filter(i=>!i.done);
+ return {count:active.length,...budgetSummary(active,prices,limit),categories:categoryCosts(active,prices,products)};
+}
+// Preise gehören zu einer Produkt-ID und einer Mengendimension, nicht zu
+// einem einzelnen Einkauf. Bei einer eindeutigen gespeicherten Bezugsmenge
+// wird diese beim manuellen Hinzufügen vorgeschlagen. Rezeptmengen bleiben exakt.
+export function manualIngredient(id,prices){
+ const known=Object.entries(prices||{}).filter(([k,p])=>k===itemKey({id,unit:p?.unit})&&cleanPrice(p)).map(([,p])=>cleanPrice(p));
+ const preferred=known.find(p=>p.unit==='piece')||(known.length===1?known[0]:null);
+ return {id,qty:preferred?.qty??1,unit:preferred?.unit??'piece'};
+}
+
+// Preisgedächtnis bleibt separat. Entfernte erledigte Artikel werden als
+// Momentaufnahme archiviert, damit Preisänderungen alte Einkäufe nicht verändern.
+const cents=n=>Math.round(n*100)
+const fromCents=n=>n/100
+function restorePurchases(rows){
+ return (Array.isArray(rows)?rows:[]).filter(r=>r&&typeof r.category==='string'&&(r.cost===null||typeof r.cost==='number'&&Number.isFinite(r.cost)&&r.cost>=0)).map(r=>({category:r.category,cost:r.cost===null?null:fromCents(cents(r.cost))}));
+}
+function restoreReceipt(r){
+ if(!r||!validDate(r.date)||!Number.isInteger(r.count)||r.count<1||!Number.isInteger(r.unknown)||r.unknown<0||r.unknown>r.count||typeof r.spent!=='number'||!Number.isFinite(r.spent)||r.spent<0)return null;
+ const limit=validPrice(r.limit)?Number(r.limit):null;
+ return {date:r.date,count:r.count,unknown:r.unknown,spent:r.spent,limit,remaining:limit===null?null:fromCents(cents(limit)-cents(r.spent))};
+}
+function purchaseRows(items,prices,products){
+ const cats=new Map(products.map(p=>[p.id,p.category]));
+ return items.filter(i=>i.done).map(i=>({category:cats.get(i.id)||'other',cost:itemCost(i,prices[itemKey(i)])}));
+}
+// Ein laufender Einkauf umfasst offene, abgehakte und bereits archivierte Artikel.
+export function tripBudget(state,products){
+ const b=budgetSummary(state.items,state.prices,state.budget), archived=state.sessionPurchases||[];
+ const archivedSpent=archived.reduce((sum,r)=>sum+(r.cost===null?0:cents(r.cost)),0);
+ const archivedUnknown=archived.filter(r=>r.cost===null).length;
+ const spent=fromCents(cents(b.spent)+archivedSpent),total=fromCents(cents(b.total)+archivedSpent);
+ const categories=categoryCosts(state.items,state.prices,products);
+ for(const row of archived){let c=categories.find(x=>x.id===row.category);if(!c){c={id:row.category,total:0,open:0,unknown:0,unknownOpen:0,spent:0};categories.push(c)}if(row.cost===null)c.unknown++;else{c.total=fromCents(cents(c.total)+cents(row.cost));c.spent=fromCents(cents(c.spent)+cents(row.cost))}}
+ return {...b,count:state.items.length+archived.length,spent,total,unknown:b.unknown+archivedUnknown,unknownSpent:b.unknown-b.unknownOpen+archivedUnknown,cashRemaining:b.limit===null?null:fromCents(cents(b.limit)-cents(spent)),projectedRemaining:b.limit===null?null:fromCents(cents(b.limit)-cents(total)),categories};
+}
+export function archiveCompleted(state,keys,products){
+ const removed=state.items.filter(i=>i.done&&keys.has(itemKey(i)));
+ return {...state,items:state.items.filter(i=>!i.done||!keys.has(itemKey(i))),sessionPurchases:[...(state.sessionPurchases||[]),...purchaseRows(removed,state.prices,products)]};
+}
+// Wird ein bereits gekauftes Produkt erneut hinzugefügt, bleibt der alte Kauf erhalten.
+export function preserveReplacedPurchases(previous,next,products){
+ const reopened=new Set(next.items.filter(i=>!i.done).map(itemKey));
+ return {...next,sessionPurchases:[...(previous.sessionPurchases||[]),...purchaseRows(previous.items.filter(i=>reopened.has(itemKey(i))),previous.prices,products)]};
+}
+export function finishTrip(state,products,date=localDate()){
+ if(state.items.some(i=>!i.done))return state;
+ const b=tripBudget(state,products);if(!b.count)return state;
+ const receipt={date,count:b.count,unknown:b.unknown,spent:b.spent,limit:b.limit,remaining:b.cashRemaining};
+ return {...state,items:[],sessionPurchases:[],shoppingHistory:[receipt,...(state.shoppingHistory||[])].slice(0,30)};
 }
